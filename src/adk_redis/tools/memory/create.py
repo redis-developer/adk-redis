@@ -24,6 +24,7 @@ from google.genai import types
 
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
 from adk_redis.memory._utils import managed_memory_id
+from adk_redis.memory._utils import memory_attributes
 from adk_redis.memory._utils import read_field
 from adk_redis.tools.memory._base import BaseMemoryTool
 from adk_redis.tools.memory._config import MemoryToolConfig
@@ -98,9 +99,13 @@ class CreateMemoryTool(BaseMemoryTool):
                 "memory_type": types.Schema(
                     type=types.Type.STRING,
                     description=(
-                        "Type of memory: 'semantic' (facts/preferences), "
-                        "'episodic' (events/experiences), or 'message' (conversation)"
+                        "Registered memory type, such as 'semantic', 'episodic', "
+                        "'message', or an application-defined custom type"
                     ),
+                ),
+                "attributes": types.Schema(
+                    type=types.Type.STRING,
+                    description="JSON object encoded as a string, containing fields for the registered managed memory type",
                 ),
                 "namespace": types.Schema(
                     type=types.Type.STRING,
@@ -117,7 +122,10 @@ class CreateMemoryTool(BaseMemoryTool):
     Args:
         content: The content of the memory to store.
         topics: Optional list of topics/tags.
-        memory_type: Type of memory (semantic, episodic, message).
+        memory_type: Built-in or registered custom memory type.
+        attributes: Structured fields matching the registered type.
+        idempotency_key: Stable key for an identical direct-call retry. ADK
+            invocations derive a key from the tool call identity instead.
         namespace: Optional namespace override.
         user_id: Optional user ID for direct calls. The ADK tool_context
             invocation user takes precedence, then this argument, then the
@@ -144,20 +152,23 @@ class CreateMemoryTool(BaseMemoryTool):
     if not content:
       return {"status": "error", "message": "content is required"}
 
-    # Map invalid memory types to valid ones
-    # Valid types: 'semantic', 'episodic', 'message'
-    memory_type_map = {
-        "preference": "semantic",
-        "fact": "semantic",
-        "event": "episodic",
-        "experience": "episodic",
-        "conversation": "message",
-    }
-    memory_type = memory_type_map.get(memory_type_raw, memory_type_raw)
-    if memory_type not in ("semantic", "episodic", "message"):
-      memory_type = "semantic"  # Default fallback
-
     try:
+      if not isinstance(memory_type_raw, str) or not memory_type_raw.strip():
+        raise ValueError("memory_type must be a nonempty string")
+      memory_type = memory_type_raw.strip()
+      attributes = memory_attributes(args.get("attributes"))
+      if self._config.backend == OPENSOURCE_AGENT_MEMORY_BACKEND:
+        if attributes is not None:
+          raise ValueError("Structured attributes require managed Agent Memory")
+        memory_type = {
+            "preference": "semantic",
+            "fact": "semantic",
+            "event": "episodic",
+            "experience": "episodic",
+            "conversation": "message",
+        }.get(memory_type, memory_type)
+        if memory_type not in ("semantic", "episodic", "message"):
+          memory_type = "semantic"
       user_id = self._get_user_id(
           args.get("user_id"), tool_context=tool_context
       )
@@ -221,9 +232,16 @@ class CreateMemoryTool(BaseMemoryTool):
             "namespaceId": namespace_id,
             "topics": topics if topics else None,
             "memoryType": memory_type,
+            "attributes": attributes,
         }
         response = await agent_memory.bulk_create_long_term_memories_async(
-            memories=[record]
+            memories=[record],
+            idempotency_key=self._create_request_key(
+                namespace_id=namespace_id,
+                user_id=user_id,
+                tool_context=tool_context,
+                supplied_key=args.get("idempotency_key"),
+            ),
         )
 
       errors = read_field(response, "errors")

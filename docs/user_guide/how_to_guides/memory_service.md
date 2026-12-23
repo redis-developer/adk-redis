@@ -118,3 +118,57 @@ cleaning up sample data.
 | `similarity_threshold` | `None` | Min similarity for results (0.0-1.0) |
 | `store_events_as_messages` | `True` | Store ADK events as `message` memories |
 | `timeout` | `30.0` | HTTP request timeout |
+
+## Managed write failures and retries
+
+Managed service methods raise backend errors instead of converting failed writes
+into normal returns or failed searches into empty results. Handle these exceptions
+at your application's retry or availability boundary. A bulk write with item errors
+raises `adk_redis.MemoryWriteError`; its `created_ids` and `errors` describe the
+partial outcome. Successful records are not rolled back.
+
+Service bulk writes send a stable idempotency key derived from the complete batch.
+Retry the same batch after an ambiguous response. Input-hook-enabled stores require
+this key. The server's replay window is bounded by its retention policy.
+
+`CreateMemoryTool` remains insert-only. Separate direct calls without a replay key
+are separate insert attempts. For an identical direct-call retry, supply
+`args={..., "idempotency_key": "my-operation-1"}`. During ADK execution the tool
+instead derives the key from the invocation and function-call IDs, scoped to the
+user and namespace. The key is not exposed in the model's tool declaration. Reusing
+a key with changed content is an error. Tools continue to return `status: "error"`
+on failure.
+
+## Registered custom types and attributes
+
+Managed writes preserve the supplied `memory_type`, including custom type names.
+The type must already be registered on the store. Unregistered types fail visibly;
+they are not silently changed to `semantic`. The previous type aliases, such as
+`preference`, remain available only on the deprecated open-source backend. For a
+built-in managed type, supply its canonical name (`semantic`, `episodic`, or
+`message`).
+
+Pass structured fields in a memory entry's `custom_metadata["attributes"]`, or
+in the `attributes` argument of `CreateMemoryTool.run_async`. Direct Python calls
+accept a dictionary. The model-facing tool schema accepts a JSON-encoded string
+so it also works with Gemini's restricted function schema. The attributes must
+match the registered custom type. Built-in types do not accept attributes.
+For example, after registering a `trip_preference` type with a `diet` string field:
+
+```python
+memory = MemoryEntry(
+    content=types.Content(parts=[types.Part(text="The user prefers vegetarian meals.")]),
+    custom_metadata={
+        "memory_type": "trip_preference",
+        "attributes": {"diet": "vegetarian"},
+    },
+)
+await memory_service.add_memory(app_name="travel", user_id="alice", memories=[memory])
+```
+
+Service recall returns attributes in `MemoryEntry.custom_metadata`. Get and search
+tools return them in `attributes`, including hybrid recall; prompt enrichment includes
+them as JSON. `UpdateMemoryTool.run_async(args={"memory_id": ..., "attributes": ...})` replaces the attributes object while
+preserving other stored fields. It uses the fetched revision to reject concurrent
+changes. Omitted attribute fields are removed; the replacement must still satisfy
+the type schema. Namespace and owner checks apply before the update.

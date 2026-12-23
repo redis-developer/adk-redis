@@ -23,6 +23,7 @@ class HybridMemoryRecord(BaseModel):
   owner_id: str = Field(alias="ownerId")
   namespace_id: str = Field(alias="namespaceId")
   hybrid_score: float = Field(alias="hybridScore", allow_inf_nan=False)
+  attributes: dict[str, Any] | None = None
   score: float | None = None
   session_id: str | None = Field(default=None, alias="sessionId")
   memory_type: str | None = Field(default=None, alias="memoryType")

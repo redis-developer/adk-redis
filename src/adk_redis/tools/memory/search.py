@@ -233,6 +233,11 @@ class SearchMemoryTool(BaseMemoryTool):
                 "id": read_field(memory, "memory_id"),
                 "content": read_field(memory, "text"),
                 **(
+                    {"attributes": read_field(memory, "attributes")}
+                    if read_field(memory, "attributes") is not None
+                    else {}
+                ),
+                **(
                     {"hybrid_score": read_field(memory, "hybrid_score")}
                     if self._config.hybrid
                     else {}

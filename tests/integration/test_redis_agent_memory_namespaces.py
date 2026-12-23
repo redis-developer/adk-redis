@@ -14,9 +14,8 @@
 
 """Live checks of namespace placement and isolation on Redis Agent Memory 1.0.
 
-The services log and swallow backend errors, so a round trip can pass while
-records land in the wrong place. These tests read the store back through the
-SDK to check where adk-redis put each record. They skip unless
+These tests read the store back through the SDK to verify namespace placement,
+scoping, and insert-only creation independently of the adapter response. They skip unless
 REDIS_AGENT_MEMORY_API_BASE_URL, REDIS_AGENT_MEMORY_API_KEY and
 REDIS_AGENT_MEMORY_STORE_ID are set.
 """

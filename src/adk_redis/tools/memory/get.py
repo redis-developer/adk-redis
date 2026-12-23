@@ -178,6 +178,11 @@ class GetMemoryTool(BaseMemoryTool):
           "memory": {
               "id": read_field(memory, "memory_id"),
               "content": read_field(memory, "text"),
+              **(
+                  {"attributes": read_field(memory, "attributes")}
+                  if read_field(memory, "attributes") is not None
+                  else {}
+              ),
               "topics": read_field(memory, "topics", []) or [],
               "memory_type": str(getattr(memory_type, "value", memory_type))
               if memory_type

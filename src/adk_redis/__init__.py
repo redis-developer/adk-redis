@@ -74,6 +74,7 @@ Example:
 
 from adk_redis._version import __version__
 # Memory backend names
+from adk_redis.memory._errors import MemoryWriteError
 from adk_redis.memory import OPENSOURCE_AGENT_MEMORY_BACKEND
 from adk_redis.memory import REDIS_AGENT_MEMORY_BACKEND
 from adk_redis.memory import MemoryBackendName
@@ -119,6 +120,7 @@ from adk_redis.cache import create_llm_cache_callbacks
 from adk_redis.cache import create_tool_cache_callbacks
 
 __all__ = [
+    "MemoryWriteError",
     # Version
     "__version__",
     # Memory backend names
