@@ -1,0 +1,57 @@
+{
+  "query": "ZXQ741 refund policy",
+  "semantic": [
+    {
+      "id": "hybrid-ac310f766b34-0",
+      "text": "ZXQ741 returns are accepted up to thirty days after delivery. A receipt is required.",
+      "score": 0.858049885001
+    },
+    {
+      "id": "hybrid-ac310f766b34-2",
+      "text": "The ZXQ741 has a two year hardware warranty for manufacturing defects.",
+      "score": 0.8174920255755
+    },
+    {
+      "id": "hybrid-ac310f766b34-1",
+      "text": "The Atlas Pro refund policy allows refunds within fourteen days of purchase.",
+      "score": 0.755136418582
+    }
+  ],
+  "hybrid": [
+    {
+      "id": "hybrid-ac310f766b34-0",
+      "content": "ZXQ741 returns are accepted up to thirty days after delivery. A receipt is required.",
+      "hybrid_score": 0.032266458496,
+      "topics": [],
+      "memory_type": "semantic",
+      "created_at": "2026-12-23 19:57:32.467000+00:00"
+    },
+    {
+      "id": "hybrid-ac310f766b34-1",
+      "content": "The Atlas Pro refund policy allows refunds within fourteen days of purchase.",
+      "hybrid_score": 0.032266458496,
+      "topics": [],
+      "memory_type": "semantic",
+      "created_at": "2026-12-23 19:57:32.467000+00:00"
+    },
+    {
+      "id": "hybrid-ac310f766b34-2",
+      "content": "The ZXQ741 has a two year hardware warranty for manufacturing defects.",
+      "hybrid_score": 0.0322580645161,
+      "topics": [],
+      "memory_type": "semantic",
+      "created_at": "2026-12-23 19:57:32.467000+00:00"
+    }
+  ],
+  "service_hits": 3,
+  "prompt": "Relevant long-term memories:\n- ZXQ741 returns are accepted up to thirty days after delivery. A receipt is required.\n- The Atlas Pro refund policy allows refunds within fourteen days of purchase.\n- The ZXQ741 has a two year hardware warranty for manufacturing defects.\n\nCurrent query:\nZXQ741 refund policy",
+  "verified": [
+    "hybrid scores returned",
+    "ADK service recall",
+    "search tool recall",
+    "prompt enrichment",
+    "owner isolation",
+    "namespace isolation"
+  ],
+  "cleanup": "Temporary memories and namespaces deleted"
+}

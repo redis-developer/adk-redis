@@ -33,12 +33,15 @@ from google.adk.sessions.session import Session
 from google.genai import types
 from pydantic import BaseModel
 from pydantic import Field
+from pydantic import model_validator
 from typing_extensions import override
 
 from adk_redis.memory._backends import MemoryBackendName
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
 from adk_redis.memory._backends import REDIS_AGENT_MEMORY_BACKEND
 from adk_redis.memory._backends import warn_if_deprecated_backend
+from adk_redis.memory._hybrid import search_hybrid_memories
+from adk_redis.memory._hybrid import validate_hybrid_config
 from adk_redis.memory._iris import connect_managed_memory
 from adk_redis.memory._iris import ManagedMemoryUnavailable
 from adk_redis.memory._namespaces import is_namespace_id
@@ -93,6 +96,7 @@ class RedisLongTermMemoryServiceConfig(BaseModel):
       timeout: HTTP timeout in seconds.
       timeout_ms: Optional SDK timeout in milliseconds.
       default_namespace: Shared root name or namespace ID for memory operations.
+      hybrid: Enable managed hybrid recall with keyword and semantic ranking.
       search_top_k: Maximum number of memories to retrieve per search.
       similarity_threshold: Minimum similarity threshold for search results.
       distance_threshold: Backward-compatible alias for similarity_threshold.
@@ -132,6 +136,7 @@ class RedisLongTermMemoryServiceConfig(BaseModel):
   timeout: float = Field(default=30.0, gt=0.0)
   timeout_ms: int | None = Field(default=None, ge=1)
   default_namespace: str | None = None
+  hybrid: bool = False
   search_top_k: int = Field(default=10, ge=1)
   similarity_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
   distance_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -152,6 +157,16 @@ class RedisLongTermMemoryServiceConfig(BaseModel):
   extraction_strategy_config: dict[str, Any] = Field(default_factory=dict)
   model_name: str | None = None
   context_window_max: int | None = Field(default=None, ge=1)
+
+  @model_validator(mode="after")
+  def _validate_hybrid(self) -> RedisLongTermMemoryServiceConfig:
+    """Validate opt-in hybrid retrieval settings."""
+    validate_hybrid_config(
+        hybrid=self.hybrid,
+        backend=self.backend,
+        thresholds=(self.similarity_threshold, self.distance_threshold),
+    )
+    return self
 
 
 class RedisLongTermMemoryService(BaseMemoryService):
@@ -813,9 +828,20 @@ class RedisLongTermMemoryService(BaseMemoryService):
         if threshold is not None:
           request["minScore"] = threshold
 
-        results = await agent_memory.search_long_term_memory_async(
-            request=request
-        )
+        if self._config.hybrid:
+          results = {
+              "items": await search_hybrid_memories(
+                  agent_memory=agent_memory,
+                  namespace_id=namespace_id,
+                  owner_id=user_id,
+                  query=query,
+                  limit=self._config.search_top_k,
+              )
+          }
+        else:
+          results = await agent_memory.search_long_term_memory_async(
+              request=request
+          )
 
       memories = []
       for record in self._coerce_memories(results):
@@ -839,6 +865,17 @@ class RedisLongTermMemoryService(BaseMemoryService):
                     "session_id": read_field(record, "session_id"),
                     "topics": read_field(record, "topics", []) or [],
                     "memory_type": memory_type,
+                    **(
+                        {"hybrid_score": read_field(record, "hybrid_score")}
+                        if self._config.hybrid
+                        else {}
+                    ),
+                    **(
+                        {"score": read_field(record, "score")}
+                        if self._config.hybrid
+                        and read_field(record, "score") is not None
+                        else {}
+                    ),
                 },
             )
         )
@@ -856,6 +893,8 @@ class RedisLongTermMemoryService(BaseMemoryService):
       raise
     except Exception as e:
       logger.error("Failed to search memories: %s", e)
+      if self._config.hybrid:
+        raise
       return SearchMemoryResponse(memories=[])
 
   async def close(self) -> None:

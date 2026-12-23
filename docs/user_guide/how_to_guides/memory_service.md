@@ -70,10 +70,45 @@ omit `api_key` and `store_id` unless your deployment requires them.
 4. On future sessions, the runner calls `search_memory()` and injects
    relevant memories into the prompt automatically.
 
+## Hybrid LTM recall
+
+On a current Redis Agent Memory deployment, set `hybrid=True` and supply an
+namespace name or resource ID to combine keyword and semantic recall:
+
+```python
+memory_service = RedisLongTermMemoryService(
+  config=RedisLongTermMemoryServiceConfig(
+    api_base_url=api_base_url,
+    api_key=api_key,
+    store_id=store_id,
+    hybrid=True,
+    default_namespace=namespace_id,
+  )
+)
+```
+
+Searches preserve the invocation's owner ID and the configured namespace ID.
+Each returned entry includes `hybrid_score` in `custom_metadata`. Similarity and
+distance thresholds cannot be combined with hybrid ranking. Hybrid errors are
+raised instead of being converted into empty successful searches.
+
+`MemoryToolConfig` exposes the same `hybrid` and `default_namespace` settings for
+`SearchMemoryTool` and `MemoryPromptTool`. The search tool returns `hybrid_score`
+separately from any semantic `score`.
+
+Hybrid recall uses the same unified Iris SDK, namespace resolution, and invocation
+user scoping as the other managed operations. It requires Python 3.11+ and
+`redis-iris>=1.6.0,<2`. The service uses `app_name` when `default_namespace` is unset.
+See the
+[runnable prototype](https://github.com/redis-developer/adk-redis/tree/main/examples/agent_memory_hybrid)
+for seeding current-API records, comparing rankings, checking isolation, and
+cleaning up sample data.
+
 ## Configuration options
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `hybrid` | `False` | Enable current Agent Memory hybrid LTM recall |
 | `backend` | `redis-agent-memory` | `redis-agent-memory` or `opensource-agent-memory` |
 | `api_base_url` | `http://localhost:8000` | Memory backend URL |
 | `api_key` | `None` | Redis Agent Memory API key |

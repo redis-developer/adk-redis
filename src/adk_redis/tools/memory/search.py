@@ -23,6 +23,7 @@ from typing import Any
 from google.genai import types
 
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
+from adk_redis.memory._hybrid import search_hybrid_memories
 from adk_redis.memory._utils import read_field
 from adk_redis.tools.memory._base import BaseMemoryTool
 from adk_redis.tools.memory._config import MemoryToolConfig
@@ -195,6 +196,16 @@ class SearchMemoryTool(BaseMemoryTool):
         if namespace_id is None:
           # A namespace that does not exist holds no memories.
           results = {"items": []}
+        elif self._config.hybrid:
+          results = {
+              "items": await search_hybrid_memories(
+                  agent_memory=agent_memory,
+                  namespace_id=namespace_id,
+                  owner_id=user_id,
+                  query=query,
+                  limit=limit,
+              )
+          }
         else:
           filters: dict[str, Any] = {
               "op": "ALL",
@@ -221,6 +232,17 @@ class SearchMemoryTool(BaseMemoryTool):
             {
                 "id": read_field(memory, "memory_id"),
                 "content": read_field(memory, "text"),
+                **(
+                    {"hybrid_score": read_field(memory, "hybrid_score")}
+                    if self._config.hybrid
+                    else {}
+                ),
+                **(
+                    {"score": read_field(memory, "score")}
+                    if self._config.hybrid
+                    and read_field(memory, "score") is not None
+                    else {}
+                ),
                 "topics": read_field(memory, "topics", []) or [],
                 "memory_type": str(getattr(memory_type, "value", memory_type))
                 if memory_type

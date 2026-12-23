@@ -83,7 +83,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.0.0" },
     { name = "python-dotenv", marker = "extra == 'examples'" },
-    { name = "redis-iris", marker = "python_full_version >= '3.11' and extra == 'memory'", specifier = ">=1.1.0,<2" },
+    { name = "redis-iris", marker = "python_full_version >= '3.11' and extra == 'memory'", specifier = ">=1.6.0,<2" },
     { name = "redisvl", marker = "extra == 'langcache'", specifier = ">=0.18.2" },
     { name = "redisvl", marker = "extra == 'search'", specifier = ">=0.18.2" },
     { name = "redisvl", extras = ["sql-redis"], marker = "extra == 'sql'", specifier = ">=0.18.2" },
@@ -3216,35 +3216,35 @@ wheels = [
 
 [[package]]
 name = "redis-agent-memory"
-version = "1.1.0"
+version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpcore" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/22/5421c4fdf212e067a6b646f5664c8c48280f347045c0f729b8c7444ca98e/redis_agent_memory-1.1.0.tar.gz", hash = "sha256:2ed99daf0b8274b86bfe1025b161270981c4ad5dda336dcda151f92190c7bc72", size = 194999, upload-time = "2026-11-09T21:17:26.789Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fd/5d/b52a426ef93ddb87d850e88f0c8628e590877e0ab175794c516ff9207c0c/redis_agent_memory-1.5.0.tar.gz", hash = "sha256:8fbd9d04c6377d607d0a733bdac118925fe74922cb13dbebb9bfe363fc157dde", size = 210208, upload-time = "2026-11-30T12:59:20.175Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f5/c9/470d3275c886edcabdb08ebcbe1e39c667ce3b1cd3d3391b6a9d5c82783e/redis_agent_memory-1.1.0-py3-none-any.whl", hash = "sha256:b3a7a78b4211d74846c70adad09bb77de850aa334d12e7e27a9e297a9c59b34a", size = 426666, upload-time = "2026-11-09T21:17:25.294Z" },
+    { url = "https://files.pythonhosted.org/packages/06/a5/c29673ec5b01527f32ed64e197a8a47460a0b6fe67b473cd74473fdba381/redis_agent_memory-1.5.0-py3-none-any.whl", hash = "sha256:389fabe624490216bc6119c21c927fd6a6f1468138c51571f84736c10929560a", size = 456477, upload-time = "2026-11-30T12:59:18.961Z" },
 ]
 
 [[package]]
 name = "redis-agent-playbook"
-version = "1.1.0"
+version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpcore" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/54/96/e96086e4229a93a12661187169e79c0a007212ba7052efcf91e4c0b37bf6/redis_agent_playbook-1.1.0.tar.gz", hash = "sha256:ddddeb0dbd8acc8f6ec1f22cfa7e809d9d61dacb068d0f79f2930249ba4f2f53", size = 179696, upload-time = "2026-11-09T21:17:37.194Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/e3/3e3fe5728d0099d79f990bda9d5bdbd02377b95f149472822d1bf0fd1832/redis_agent_playbook-1.5.0.tar.gz", hash = "sha256:0cb59282fcf128c6462808f2b9835e800774d6d57d080c22be2117a18f71ceaf", size = 191727, upload-time = "2026-12-10T21:01:32.041Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/65/df97533ed9129551ae6d91d051a22f400a99152c181ae53b61efdbe49561/redis_agent_playbook-1.1.0-py3-none-any.whl", hash = "sha256:a7ba5c245021f908ea3225baeb851650851716f405ae65cfd957831c23979878", size = 381583, upload-time = "2026-11-09T21:17:35.87Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/7c/130edf53cb1c93a2720928ccf336b37cc5249945ffd73a56536e7abaa64d/redis_agent_playbook-1.5.0-py3-none-any.whl", hash = "sha256:aab51a6db25f51c0b88931b2cd0f0ed23416aa3653ea9f08d3c2724b8eee99db", size = 406202, upload-time = "2026-12-10T21:01:30.857Z" },
 ]
 
 [[package]]
 name = "redis-context-gateway"
-version = "1.1.0"
+version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpcore" },
@@ -3253,28 +3253,28 @@ dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4b/1d/6dbba5b1763aa80b33decc7c969f8755509b4ee1344d58e514ff8df934c1/redis_context_gateway-1.1.0.tar.gz", hash = "sha256:45463f840d1028350d811d2228a4bd7357a598c3caf338a5e04295c8a0bdee6f", size = 90207, upload-time = "2026-11-09T21:21:44.988Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0a/5d/85d992a565a46351bc2ca9f738cb8c81f6c8dcca07c2e8a72dd7976aa0d3/redis_context_gateway-1.4.0.tar.gz", hash = "sha256:87b67a6861c249255c7dcd7626cf03baab21bf79e683997bcbd1ca4ae9b0ecfa", size = 93981, upload-time = "2026-11-30T13:15:10.403Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/48/35561d778b7a375fc55335cf9352715065355cc2fbc87a725ff548540574/redis_context_gateway-1.1.0-py3-none-any.whl", hash = "sha256:d3c2f6679dade3191c2ab64a882e1541daa0175173437df148a39a4663842f27", size = 183341, upload-time = "2026-11-09T21:21:43.652Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/ae/e994856068aa9601a71e3583b5923ee460427867a0a8ad99a06affc9e705/redis_context_gateway-1.4.0-py3-none-any.whl", hash = "sha256:2a4673d32cd685e99a9cf05e89fcfa7f1fa2977eb3a41479a0054faa3049728f", size = 192672, upload-time = "2026-11-30T13:15:08.937Z" },
 ]
 
 [[package]]
 name = "redis-intent-router"
-version = "1.0.0"
+version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpcore" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/de/9b/6a6693fccf3e583e9e89fd39e192abfcd95d90d5001a54b69a596328f5ce/redis_intent_router-1.0.0.tar.gz", hash = "sha256:cf9675622fa1c51dbb8d3f35493ba699675577923d06460bbb2dd023917574a1", size = 104487, upload-time = "2026-11-04T01:26:34.826Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/38/b828dd7248acea914011edbb0da3461641b80ba2a03ae9c7c8def77f2e4e/redis_intent_router-1.3.0.tar.gz", hash = "sha256:d7d9da1e2408190e6651f2782b5b2fa40bd3dd8edcf1947f3ff2666ab6a679ad", size = 108269, upload-time = "2026-12-01T22:09:18.073Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a1/f2/6b5c6da042f4d91d61652b19e772df2f316f626cb750d3847aea51e7263c/redis_intent_router-1.0.0-py3-none-any.whl", hash = "sha256:0f99d7094fa13229eb44211f283e0f1392d6da9c5c9b1aa2bf99ccb67d09bc49", size = 215588, upload-time = "2026-11-04T01:26:33.374Z" },
+    { url = "https://files.pythonhosted.org/packages/52/73/da1d79742e450990f62425bac5e1911a79fd7de2648954f901af983e187f/redis_intent_router-1.3.0-py3-none-any.whl", hash = "sha256:3bc6d7c5893eee93c089d765e7e5dd5a7359bb082742348247c0cad004f273ac", size = 227906, upload-time = "2026-12-01T22:09:16.959Z" },
 ]
 
 [[package]]
 name = "redis-iris"
-version = "1.1.0"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -3290,9 +3290,9 @@ dependencies = [
     { name = "redis-context-gateway" },
     { name = "redis-intent-router" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/13/67/cf245c5897f94bf767b420afedbb03aaebe96fe6d0a940101f24932cea92/redis_iris-1.1.0.tar.gz", hash = "sha256:797b13a8aedd058c64778b7a627c5ce209e1418ff8c6352f81c05158db94cd67", size = 1185225, upload-time = "2026-11-10T15:47:14.271Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/b5/81f10afc3f57dd041fdf6b2ed39cb74630502d4f7af52b38b53470b388b8/redis_iris-1.6.0.tar.gz", hash = "sha256:9942b2c765ef0385e5002f6a9a4e6519439aa18deb3a3540e28217948d317bde", size = 1294849, upload-time = "2026-12-10T22:14:35.156Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1c/93/7231ea687ecb05736d5a74947db01f21f3bfbf35f4a6eef6b7013ea57f1b/redis_iris-1.1.0-py3-none-any.whl", hash = "sha256:64c2f3c487effed50f873d22e06be7cbd00b5b8ef18a546263648fd5f894e4ba", size = 409612, upload-time = "2026-11-10T15:47:12.917Z" },
+    { url = "https://files.pythonhosted.org/packages/20/6d/b08c43454f0c3e5734e81a231bd3842d433ae1d253f5707dde99a4f4fc5c/redis_iris-1.6.0-py3-none-any.whl", hash = "sha256:cefb37fe8010acc3022f6753ba99c6bb8a4e76310be83eb9e72cc844353ac3da", size = 448408, upload-time = "2026-12-10T22:14:33.644Z" },
 ]
 
 [[package]]
