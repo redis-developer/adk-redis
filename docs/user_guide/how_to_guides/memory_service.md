@@ -104,6 +104,82 @@ See the
 for seeding current-API records, comparing rankings, checking isolation, and
 cleaning up sample data.
 
+## Filters, pages, and semantic scores
+
+For the managed backend, `search_memory_page()` returns an exported
+`adk_redis.MemorySearchPage` with `memories` and `next_cursor`. ADK's existing
+`search_memory(app_name=..., user_id=..., query=...)` keeps its signature and
+`SearchMemoryResponse` return type and retrieves one page as before.
+
+```python
+options = {
+  "app_name": "my_app",
+  "user_id": "alice",
+  "filters": {
+    "topics": {"in": ["travel", "preferences"]},
+    "memoryType": {"eq": "semantic"},
+    "createdAt": {"gte": "2026-01-01T00:00:00Z"},
+  },
+  "sort_by": "updatedAt",
+  "sort_order": "DESC",
+  "limit": 20,
+}
+page = await memory_service.search_memory_page(**options)
+while True:
+  for entry in page.memories:
+    print(entry.id, entry.content)
+  if page.next_cursor is None:
+    break
+  page = await memory_service.search_memory_page(
+    **options, cursor=page.next_cursor
+  )
+```
+
+Omit `query` to retrieve by filters and optionally sort by `createdAt` or
+`updatedAt`. `sort_order` accepts `ASC` or `DESC` and requires `sort_by`.
+Configured similarity thresholds apply only to searches with a query. For
+semantic retrieval, pass `query` and omit both sort options. With `hybrid=True`,
+a query is required and the same filters and pagination options apply.
+
+Filters use the API's camelCase field names. The service accepts a dictionary
+or JSON object string. `SearchMemoryTool` exposes `filters` as a JSON string
+for Gemini compatibility, and direct Python calls also accept dictionaries.
+
+| Filter field | Supported clauses |
+|--------------|-------------------|
+| `topics`, `memoryType`, `sessionId` | `eq`, `ne` with strings; `in`, `all` with nonempty string lists |
+| `createdAt` | `eq`, `gt`, `gte`, `lt`, `lte` with timezone-qualified ISO timestamps |
+| `attributes` | Registered attribute names mapped to exactly one typed clause: `string`, `number`, `boolean`, or `list` |
+
+For example, a registered custom type can use
+`{"memoryType": {"eq": "trip_preference"}, "attributes": {"diet": {"list": ["vegetarian"]}}}`.
+All clauses are combined with AND alongside the adapter's owner and namespace
+scope. Scope fields, top-level OR, unknown fields and unknown operators are
+rejected. Attribute clauses must match the registered type's schema.
+
+`SearchMemoryTool.run_async(args={...})` accepts `query`, `filters`, `limit`,
+`cursor`, `sort_by`, and `sort_order`. Its managed success response now includes
+`next_cursor` alongside `status`, `memories`, and `count`. The invocation user
+still takes precedence over a direct-call user argument.
+
+Page sizes must be integers from 1 to 100. Keep the query, filters, namespace,
+owner, ranking mode, sorting and page size unchanged when passing a cursor.
+An empty page can still have a continuation token; stop when `next_cursor` is
+`None`. Each call retrieves one page. The adapter does not automatically scan
+the store. API cursor errors propagate from the service and become tool error
+responses. Hybrid cursors have the API's offset limit of 1,000.
+
+Semantic hits now include `score` in service entry `custom_metadata` and tool
+memory dictionaries, including a score of `0.0`. Higher scores mean greater
+similarity, on the API's 0 to 1 scale. `hybrid_score` remains a separate reciprocal
+rank fusion score. A score absent from the API is omitted, not fabricated.
+Filter-only results normally have no score. The deprecated open-source backend
+does not support this paged method or these new tool arguments; its existing
+query-based behavior and distance score remain unchanged.
+
+See the [Redis Agent Memory search documentation](https://redis.io/docs/latest/develop/ai/context-engine/agent-memory/long-term-memory/)
+for the server's filter, sorting and cursor semantics.
+
 ## Configuration options
 
 | Option | Default | Description |

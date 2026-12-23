@@ -48,14 +48,16 @@ def validate_hybrid_config(
     )
 
 
-async def search_hybrid_memories(
+async def search_hybrid_page(
     *,
     agent_memory: Any,
     namespace_id: str,
     owner_id: str | None,
     query: str,
     limit: int,
-) -> list[HybridMemoryRecord]:
+    filters: dict[str, Any] | None = None,
+    cursor: str | None = None,
+) -> dict[str, Any]:
   """Recall ranked memories using an open Iris SDK client.
 
   Retry indexing responses (HTTP 424) up to four attempts. Require a finite
@@ -67,9 +69,11 @@ async def search_hybrid_memories(
       owner_id: Required owner for personal memory recall.
       query: Text for keyword and semantic retrieval.
       limit: Maximum number of hits, between 1 and 100.
+      filters: Validated additional conjunctive filters.
+      cursor: Opaque continuation token from the preceding page.
 
   Returns:
-      Ranked records with separate hybrid and optional semantic scores.
+      Ranked records and the server continuation token.
 
   Raises:
       ValueError: Required input or response fields are missing or invalid.
@@ -93,11 +97,14 @@ async def search_hybrid_memories(
       "hybrid": True,
       "limit": limit,
       "filter": {
+          **(filters or {}),
           "ownerId": {"eq": owner_id},
           "namespaceId": {"eq": namespace_id},
           "op": "ALL",
       },
   }
+  if cursor is not None:
+    request["cursor"] = cursor
   for attempt in range(4):
     try:
       response = await agent_memory.search_long_term_memory_async(
@@ -125,4 +132,24 @@ async def search_hybrid_memories(
       raise PermissionError(
           "Hybrid result is outside the requested owner or namespace"
       )
+  return {"items": records, "next_cursor": read_field(response, "next_cursor")}
+
+
+async def search_hybrid_memories(
+    *,
+    agent_memory: Any,
+    namespace_id: str,
+    owner_id: str | None,
+    query: str,
+    limit: int,
+) -> list[HybridMemoryRecord]:
+  """Recall the first hybrid page for existing ADK prompt consumers."""
+  page = await search_hybrid_page(
+      agent_memory=agent_memory,
+      namespace_id=namespace_id,
+      owner_id=owner_id,
+      query=query,
+      limit=limit,
+  )
+  records: list[HybridMemoryRecord] = page["items"]
   return records
