@@ -23,7 +23,8 @@ from typing import Any
 from google.genai import types
 
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
-from adk_redis.memory._hybrid import search_hybrid_memories
+from adk_redis.memory._search import search_managed_page
+from adk_redis.memory._search import search_request
 from adk_redis.memory._utils import read_field
 from adk_redis.tools.memory._base import BaseMemoryTool
 from adk_redis.tools.memory._config import MemoryToolConfig
@@ -91,15 +92,47 @@ class SearchMemoryTool(BaseMemoryTool):
 
   def _get_declaration(self) -> types.FunctionDeclaration:
     """Get the tool declaration for the LLM."""
+    properties = (
+        {
+            "filters": types.Schema(
+                type=types.Type.STRING,
+                description=(
+                    "JSON object with topics, memoryType, sessionId, createdAt, attributes. "
+                    "All clauses use AND. String fields: eq/ne/in/all; createdAt: "
+                    "eq/gt/gte/lt/lte with timezone ISO timestamps; attributes: "
+                    '{"field":{"string":"value"}} or boolean/number/list typed values. '
+                    'Example: {"topics":{"in":["travel"]},"memoryType":{"eq":"semantic"}}. '
+                    "Owner and namespace cannot be set here."
+                ),
+            ),
+            "cursor": types.Schema(
+                type=types.Type.STRING,
+                description="Previous next_cursor; repeat all other search options unchanged",
+            ),
+            "sort_by": types.Schema(
+                type=types.Type.STRING,
+                enum=["createdAt", "updatedAt"],
+                description="Timestamp sort, only when query is omitted",
+            ),
+            "sort_order": types.Schema(
+                type=types.Type.STRING,
+                enum=["ASC", "DESC"],
+                description="Timestamp sort direction, only when query is omitted",
+            ),
+        }
+        if self._config.backend != OPENSOURCE_AGENT_MEMORY_BACKEND
+        else {}
+    )
     return types.FunctionDeclaration(
         name=self.name,
         description=self.description,
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
+                **properties,
                 "query": types.Schema(
                     type=types.Type.STRING,
-                    description="The search query for finding relevant memories",
+                    description="Search text; omit for managed filter-only search (hybrid requires it)",
                 ),
                 "limit": types.Schema(
                     type=types.Type.INTEGER,
@@ -110,7 +143,10 @@ class SearchMemoryTool(BaseMemoryTool):
                     description="Optional namespace override",
                 ),
             },
-            required=["query"],
+            required=["query"]
+            if self._config.hybrid
+            or self._config.backend == OPENSOURCE_AGENT_MEMORY_BACKEND
+            else [],
         ),
     )
 
@@ -121,6 +157,10 @@ class SearchMemoryTool(BaseMemoryTool):
         query: The search query.
         limit: Maximum number of memories to return.
         namespace: Optional namespace override.
+        filters: JSON object string or dictionary of conjunctive managed filters.
+        cursor: Previous next_cursor; repeat the same query and filters.
+        sort_by: createdAt or updatedAt, only without a query.
+        sort_order: ASC or DESC, only without a query.
         user_id: Optional user ID for direct calls. The ADK tool_context
             invocation user takes precedence, then this argument, then the
             configured defaults.
@@ -136,14 +176,20 @@ class SearchMemoryTool(BaseMemoryTool):
     limit = args.get("limit", self._config.search_top_k)
     namespace = self._get_namespace(args.get("namespace"))
 
-    if not query:
-      return {"status": "error", "message": "query is required"}
-
     try:
       user_id = self._get_user_id(
           args.get("user_id"), tool_context=tool_context
       )
       if self._config.backend == OPENSOURCE_AGENT_MEMORY_BACKEND:
+        if not query:
+          return {"status": "error", "message": "query is required"}
+        if any(
+            args.get(key) is not None
+            for key in ("filters", "cursor", "sort_by", "sort_order")
+        ):
+          raise ValueError(
+              "Richer search options require backend='redis-agent-memory'"
+          )
         if _Namespace is None or _UserId is None:
           raise ImportError(
               "agent-memory-client package is required for memory search. "
@@ -188,6 +234,16 @@ class SearchMemoryTool(BaseMemoryTool):
             "count": len(memories),
         }
 
+      request = search_request(
+          query=query,
+          limit=limit,
+          filters=args.get("filters"),
+          cursor=args.get("cursor"),
+          sort_by=args.get("sort_by"),
+          sort_order=args.get("sort_order"),
+          hybrid=self._config.hybrid,
+          min_score=self._config.distance_threshold,
+      )
       async with self._agent_memory() as agent_memory:
         namespace_id = await self._resolve_namespace_id(
             agent_memory, args.get("namespace")
@@ -196,32 +252,12 @@ class SearchMemoryTool(BaseMemoryTool):
         if namespace_id is None:
           # A namespace that does not exist holds no memories.
           results = {"items": []}
-        elif self._config.hybrid:
-          results = {
-              "items": await search_hybrid_memories(
-                  agent_memory=agent_memory,
-                  namespace_id=namespace_id,
-                  owner_id=user_id,
-                  query=query,
-                  limit=limit,
-              )
-          }
         else:
-          filters: dict[str, Any] = {
-              "op": "ALL",
-              "namespaceId": {"eq": namespace_id},
-          }
-          if user_id:
-            filters["ownerId"] = {"eq": user_id}
-          request: dict[str, Any] = {
-              "query": query,
-              "limit": limit,
-              "filter": filters,
-          }
-          if self._config.distance_threshold is not None:
-            request["minScore"] = self._config.distance_threshold
-          results = await agent_memory.search_long_term_memory_async(
-              request=request
+          results = await search_managed_page(
+              agent_memory=agent_memory,
+              namespace_id=namespace_id,
+              owner_id=user_id,
+              request=request,
           )
 
       memories = []
@@ -244,8 +280,7 @@ class SearchMemoryTool(BaseMemoryTool):
                 ),
                 **(
                     {"score": read_field(memory, "score")}
-                    if self._config.hybrid
-                    and read_field(memory, "score") is not None
+                    if read_field(memory, "score") is not None
                     else {}
                 ),
                 "topics": read_field(memory, "topics", []) or [],
@@ -260,6 +295,7 @@ class SearchMemoryTool(BaseMemoryTool):
           "status": "success",
           "memories": memories,
           "count": len(memories),
+          "next_cursor": read_field(results, "next_cursor"),
       }
 
     except Exception as e:

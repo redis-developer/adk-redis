@@ -41,12 +41,14 @@ from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
 from adk_redis.memory._backends import REDIS_AGENT_MEMORY_BACKEND
 from adk_redis.memory._backends import warn_if_deprecated_backend
 from adk_redis.memory._errors import MemoryWriteError
-from adk_redis.memory._hybrid import search_hybrid_memories
 from adk_redis.memory._hybrid import validate_hybrid_config
 from adk_redis.memory._iris import connect_managed_memory
 from adk_redis.memory._iris import ManagedMemoryUnavailable
 from adk_redis.memory._namespaces import is_namespace_id
 from adk_redis.memory._namespaces import resolve_namespace_id
+from adk_redis.memory._search import MemorySearchPage
+from adk_redis.memory._search import search_managed_page
+from adk_redis.memory._search import search_request
 from adk_redis.memory._utils import extract_text_from_content
 from adk_redis.memory._utils import extract_text_from_event
 from adk_redis.memory._utils import managed_memory_id
@@ -838,90 +840,12 @@ class RedisLongTermMemoryService(BaseMemoryService):
             query=query,
         )
 
-      namespace = self._get_namespace(app_name)
-      async with self._agent_memory() as agent_memory:
-        namespace_id = await self._existing_namespace_id(agent_memory, app_name)
-        if namespace_id is None:
-          # A namespace that does not exist yet holds no memories.
-          return SearchMemoryResponse(memories=[])
-        request: dict[str, Any] = {
-            "query": query,
-            "limit": self._config.search_top_k,
-            "filter": {
-                "op": "ALL",
-                "ownerId": {"eq": user_id},
-                "namespaceId": {"eq": namespace_id},
-            },
-        }
-        threshold = self._search_threshold()
-        if threshold is not None:
-          request["minScore"] = threshold
-
-        if self._config.hybrid:
-          results = {
-              "items": await search_hybrid_memories(
-                  agent_memory=agent_memory,
-                  namespace_id=namespace_id,
-                  owner_id=user_id,
-                  query=query,
-                  limit=self._config.search_top_k,
-              )
-          }
-        else:
-          results = await agent_memory.search_long_term_memory_async(
-              request=request
-          )
-
-      memories = []
-      for record in self._coerce_memories(results):
-        text = str(read_field(record, "text", "") or "")
-        if not text:
-          continue
-
-        created_at = read_field(record, "created_at")
-        timestamp = created_at.isoformat() if created_at else None
-        memory_type = self._memory_type_value(read_field(record, "memory_type"))
-        content = types.Content(parts=[types.Part(text=text)])
-        memories.append(
-            MemoryEntry(
-                id=read_field(record, "memory_id"),
-                timestamp=timestamp,
-                content=content,
-                custom_metadata={
-                    "namespace": namespace,
-                    "namespace_id": read_field(record, "namespace_id"),
-                    "owner_id": read_field(record, "owner_id"),
-                    "session_id": read_field(record, "session_id"),
-                    "topics": read_field(record, "topics", []) or [],
-                    "memory_type": memory_type,
-                    **(
-                        {"attributes": read_field(record, "attributes")}
-                        if read_field(record, "attributes") is not None
-                        else {}
-                    ),
-                    **(
-                        {"hybrid_score": read_field(record, "hybrid_score")}
-                        if self._config.hybrid
-                        else {}
-                    ),
-                    **(
-                        {"score": read_field(record, "score")}
-                        if self._config.hybrid
-                        and read_field(record, "score") is not None
-                        else {}
-                    ),
-                },
-            )
-        )
-
-      logger.info(
-          "Found %d memories for query '%s' (namespace=%s, user=%s)",
-          len(memories),
-          query[:50],
-          namespace,
-          user_id,
+      page = await self.search_memory_page(
+          app_name=app_name,
+          user_id=user_id,
+          query=query,
       )
-      return SearchMemoryResponse(memories=memories)
+      return SearchMemoryResponse(memories=page.memories)
 
     except ManagedMemoryUnavailable:
       raise
@@ -930,6 +854,118 @@ class RedisLongTermMemoryService(BaseMemoryService):
       if self._config.backend == REDIS_AGENT_MEMORY_BACKEND:
         raise
       return SearchMemoryResponse(memories=[])
+
+  async def search_memory_page(
+      self,
+      *,
+      app_name: str,
+      user_id: str,
+      query: str | None = None,
+      filters: dict[str, Any] | str | None = None,
+      limit: int | None = None,
+      cursor: str | None = None,
+      sort_by: str | None = None,
+      sort_order: str | None = None,
+  ) -> MemorySearchPage:
+    """Search one managed LTM page with mandatory owner and namespace scope.
+
+    Args:
+        app_name: Application namespace unless configured otherwise.
+        user_id: Required memory owner.
+        query: Semantic query, or omit for filter-only search. Required for hybrid.
+        filters: API-shaped topics, memoryType, sessionId, createdAt and attributes
+            clauses as a dictionary or JSON object string. Combined with ALL.
+        limit: Page size, 1 through 100. Defaults to search_top_k.
+        cursor: Previous page's opaque next_cursor. Keep all other options fixed.
+        sort_by: createdAt or updatedAt, for filter-only search.
+        sort_order: ASC or DESC, for filter-only search.
+
+    Returns:
+        Memory entries with semantic scores when present and next_cursor.
+
+    Raises:
+        ValueError: Invalid options, missing owner or unsupported backend.
+        Exception: Managed API failures propagate to the caller.
+    """
+    if self._config.backend != REDIS_AGENT_MEMORY_BACKEND:
+      raise ValueError(
+          "search_memory_page requires backend='redis-agent-memory'"
+      )
+    if not user_id:
+      raise ValueError("search_memory_page requires user_id")
+    request = search_request(
+        query=query,
+        limit=self._config.search_top_k if limit is None else limit,
+        filters=filters,
+        cursor=cursor,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        hybrid=self._config.hybrid,
+        min_score=self._search_threshold(),
+    )
+    namespace = self._get_namespace(app_name)
+    async with self._agent_memory() as agent_memory:
+      namespace_id = await self._existing_namespace_id(agent_memory, app_name)
+      if namespace_id is None:
+        return MemorySearchPage(memories=[])
+      results = await search_managed_page(
+          agent_memory=agent_memory,
+          namespace_id=namespace_id,
+          owner_id=user_id,
+          request=request,
+      )
+
+    memories = []
+    for record in self._coerce_memories(results):
+      text = str(read_field(record, "text", "") or "")
+      if not text:
+        continue
+
+      created_at = read_field(record, "created_at")
+      timestamp = created_at.isoformat() if created_at else None
+      memory_type = self._memory_type_value(read_field(record, "memory_type"))
+      content = types.Content(parts=[types.Part(text=text)])
+      memories.append(
+          MemoryEntry(
+              id=read_field(record, "memory_id"),
+              timestamp=timestamp,
+              content=content,
+              custom_metadata={
+                  "namespace": namespace,
+                  "namespace_id": read_field(record, "namespace_id"),
+                  "owner_id": read_field(record, "owner_id"),
+                  "session_id": read_field(record, "session_id"),
+                  "topics": read_field(record, "topics", []) or [],
+                  "memory_type": memory_type,
+                  **(
+                      {"attributes": read_field(record, "attributes")}
+                      if read_field(record, "attributes") is not None
+                      else {}
+                  ),
+                  **(
+                      {"hybrid_score": read_field(record, "hybrid_score")}
+                      if self._config.hybrid
+                      else {}
+                  ),
+                  **(
+                      {"score": read_field(record, "score")}
+                      if read_field(record, "score") is not None
+                      else {}
+                  ),
+              },
+          )
+      )
+
+    logger.info(
+        "Found %d memories for query '%s' (namespace=%s, user=%s)",
+        len(memories),
+        (query or "")[:50],
+        namespace,
+        user_id,
+    )
+    return MemorySearchPage(
+        memories=memories, next_cursor=read_field(results, "next_cursor")
+    )
 
   async def close(self) -> None:
     """Close the memory service and cleanup resources."""

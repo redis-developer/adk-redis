@@ -623,7 +623,12 @@ async def test_search_tool_does_not_create_a_model_supplied_namespace(
   with patch.object(tool, "_get_client", return_value=fake_client):
     result = await tool.run_async(args={"query": "seat", "namespace": "other"})
 
-  assert result == {"status": "success", "memories": [], "count": 0}
+  assert result == {
+      "status": "success",
+      "memories": [],
+      "count": 0,
+      "next_cursor": None,
+  }
   assert fake_client.created_namespaces == []
   assert fake_client.search_request is None
 
@@ -683,7 +688,12 @@ async def test_search_tool_refuses_a_model_supplied_namespace_id(
         args={"query": "seat", "namespace": namespace_id_for("other")}
     )
 
-  assert result == {"status": "success", "memories": [], "count": 0}
+  assert result == {
+      "status": "success",
+      "memories": [],
+      "count": 0,
+      "next_cursor": None,
+  }
   assert fake_client.search_request is None
 
 
