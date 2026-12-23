@@ -22,6 +22,7 @@ from typing import Any
 from google.genai import types
 
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
+from adk_redis.memory._hybrid import search_hybrid_memories
 from adk_redis.memory._utils import read_field
 from adk_redis.tools.memory._base import BaseMemoryTool
 from adk_redis.tools.memory._config import MemoryToolConfig
@@ -157,6 +158,16 @@ class MemoryPromptTool(BaseMemoryTool):
         results: Any
         if namespace_id is None:
           results = {"items": []}
+        elif self._config.hybrid:
+          results = {
+              "items": await search_hybrid_memories(
+                  agent_memory=agent_memory,
+                  namespace_id=namespace_id,
+                  owner_id=user_id,
+                  query=query,
+                  limit=self._config.search_top_k,
+              )
+          }
         else:
           filters: dict[str, Any] = {
               "op": "ALL",

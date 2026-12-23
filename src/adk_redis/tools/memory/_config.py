@@ -18,8 +18,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 from pydantic import Field
+from pydantic import model_validator
 
 from adk_redis.memory._backends import MemoryBackendName
+from adk_redis.memory._hybrid import validate_hybrid_config
 
 
 class MemoryToolConfig(BaseModel):
@@ -38,6 +40,7 @@ class MemoryToolConfig(BaseModel):
       default_namespace: Shared root name or namespace ID for memory operations.
       default_user_id: Default user ID for memory operations (optional).
       default_owner_id: Default owner ID for memory operations (optional).
+      hybrid: Enable managed hybrid recall with keyword and semantic ranking.
       search_top_k: Default maximum number of memories to retrieve.
       distance_threshold: Maximum distance threshold for search (0.0-1.0).
       recency_boost: Enable recency-aware re-ranking of search results.
@@ -70,6 +73,7 @@ class MemoryToolConfig(BaseModel):
   default_namespace: str = Field(default="default")
   default_user_id: str | None = None
   default_owner_id: str | None = None
+  hybrid: bool = False
   search_top_k: int = Field(default=10, ge=1)
   distance_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
   recency_boost: bool = True
@@ -80,3 +84,13 @@ class MemoryToolConfig(BaseModel):
   half_life_last_access_days: float = Field(default=7.0, gt=0.0)
   half_life_created_days: float = Field(default=30.0, gt=0.0)
   deduplicate: bool = True
+
+  @model_validator(mode="after")
+  def _validate_hybrid(self) -> MemoryToolConfig:
+    """Validate opt-in hybrid retrieval settings."""
+    validate_hybrid_config(
+        hybrid=self.hybrid,
+        backend=self.backend,
+        thresholds=(self.distance_threshold,),
+    )
+    return self
