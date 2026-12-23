@@ -50,7 +50,9 @@ class FakeAgentMemory(FakeNamespaces):
   async def __aexit__(self, exc_type, exc_val, exc_tb):
     return None
 
-  async def bulk_create_long_term_memories_async(self, *, memories):
+  async def bulk_create_long_term_memories_async(
+      self, *, memories, idempotency_key
+  ):
     self.created_records.extend(memories)
     return SimpleNamespace(
         created=[memory["memoryId"] for memory in memories],
@@ -219,6 +221,7 @@ class TestRedisLongTermMemoryServiceMethods:
         {
             "memoryId": "memory-1",
             "text": "The user prefers window seats.",
+            "attributes": None,
             "ownerId": "alice",
             "namespaceId": TEST_NS_ID,
             "sessionId": None,
@@ -265,14 +268,15 @@ class TestRedisLongTermMemoryServiceMethods:
   @pytest.mark.asyncio
   async def test_invalid_memory_batch_does_not_open_a_client(self, service):
     """Validate the entire batch before creating its shared namespace."""
-    await service.add_memory(
-        app_name="app",
-        user_id="alice",
-        memories=[
-            MemoryEntry(content=types.Content(parts=[types.Part(text="ok")])),
-            MemoryEntry(content=types.Content(parts=[])),
-        ],
-    )
+    with pytest.raises(ValueError, match="non-empty text"):
+      await service.add_memory(
+          app_name="app",
+          user_id="alice",
+          memories=[
+              MemoryEntry(content=types.Content(parts=[types.Part(text="ok")])),
+              MemoryEntry(content=types.Content(parts=[])),
+          ],
+      )
     service._get_client.assert_not_called()
 
   @pytest.mark.asyncio

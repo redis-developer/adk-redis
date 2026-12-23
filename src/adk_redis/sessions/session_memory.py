@@ -24,6 +24,7 @@ from typing import Any, AsyncIterator, Literal
 import uuid
 
 from google.adk.events.event import Event
+from google.adk.events.event_actions import EventActions
 from google.adk.sessions.base_session_service import BaseSessionService
 from google.adk.sessions.base_session_service import GetSessionConfig
 from google.adk.sessions.base_session_service import ListSessionsResponse
@@ -43,6 +44,7 @@ from adk_redis.memory._namespaces import is_namespace_id
 from adk_redis.memory._namespaces import resolve_namespace_id
 from adk_redis.memory._utils import extract_text_from_event
 from adk_redis.memory._utils import is_not_found_error
+from adk_redis.memory._utils import managed_memory_id
 from adk_redis.memory._utils import managed_scope_digest
 from adk_redis.memory._utils import read_field
 from adk_redis.memory._utils import sanitize_managed_identifier
@@ -479,40 +481,67 @@ class RedisSessionMemoryService(BaseSessionService):
         user_id=session.user_id,
     )
 
+  def _managed_event_request(
+      self, session: Session, event: Event, namespace_id: str
+  ) -> dict[str, Any]:
+    """Build the identical scoped request for each retry of an ADK event."""
+    return {
+        "session_id": self._storage_session_id(
+            namespace_id=namespace_id,
+            user_id=session.user_id,
+            session_id=session.id,
+        ),
+        "idempotency_key": managed_memory_id(
+            "session-event", namespace_id, session.user_id, session.id, event.id
+        ),
+        "namespace_id": namespace_id,
+        "actor_id": self._event_actor_id(session, event),
+        "role": self._event_role(event),
+        "content": [{"text": extract_text_from_event(event).strip()}],
+        "created_at": timestamp_to_datetime(event.timestamp),
+        "metadata": self._event_metadata(
+            event=event,
+            app_name=session.app_name,
+            user_id=session.user_id,
+            session_id=session.id,
+        ),
+    }
+
   async def _append_event_to_redis(
       self, session: Session, event: Event
-  ) -> None:
-    """Append one ADK event to Redis Agent Memory."""
-    text = extract_text_from_event(event).strip()
-    if not text:
-      return
-
+  ) -> bool:
+    """Persist an event, returning False for a known local replay."""
+    if (event.custom_metadata or {}).get("iris_session_summary"):
+      return False
+    if not extract_text_from_event(event).strip():
+      return True
     async with self._agent_memory() as agent_memory:
-      # The session takes its namespace from its first event, and the
-      # server ignores the value on later events.
       namespace_id = await self._managed_namespace_id(
           agent_memory, session.app_name, create=True
       )
       if namespace_id is None:
         raise RuntimeError("Could not resolve the session namespace")
-      await agent_memory.add_session_event_async(
-          session_id=self._storage_session_id(
-              namespace_id=namespace_id,
-              user_id=session.user_id,
-              session_id=session.id,
-          ),
-          namespace_id=namespace_id,
-          actor_id=self._event_actor_id(session, event),
-          role=self._event_role(event),
-          content=[{"text": text}],
-          created_at=timestamp_to_datetime(event.timestamp),
-          metadata=self._event_metadata(
-              event=event,
-              app_name=session.app_name,
-              user_id=session.user_id,
-              session_id=session.id,
-          ),
-      )
+      request = self._managed_event_request(session, event, namespace_id)
+      for existing in session.events:
+        if (
+            existing.id == event.id
+            and (existing.custom_metadata or {}).get("iris_namespace_id")
+            == namespace_id
+        ):
+          if (
+              self._managed_event_request(session, existing, namespace_id)
+              != request
+          ):
+            raise ValueError(
+                "An existing event ID cannot be reused with different content"
+            )
+          return False
+      await agent_memory.add_session_event_async(**request)
+      event.custom_metadata = {
+          **(event.custom_metadata or {}),
+          "iris_namespace_id": namespace_id,
+      }
+      return True
 
   def _event_text(self, event: object) -> str:
     """Extract text from a Redis Agent Memory session event."""
@@ -536,6 +565,36 @@ class RedisSessionMemoryService(BaseSessionService):
     events = []
     state: dict[str, Any] = {}
     response_events = read_field(response, "events", []) or []
+    summary = read_field(response, "summary")
+    summary_text = read_field(summary, "text")
+    if summary_text:
+      updated_at = read_field(summary, "updated_at")
+      events.append(
+          Event(
+              id=managed_memory_id(
+                  "session-summary",
+                  session_id,
+                  read_field(summary, "summarized_up_to_event_id"),
+                  summary_text,
+              ),
+              author=app_name,
+              content=types.Content(
+                  role="model",
+                  parts=[
+                      types.Part(
+                          text=f"Summary of earlier conversation:\n{summary_text}"
+                      )
+                  ],
+              ),
+              timestamp=updated_at.timestamp() if updated_at else 0.0,
+              custom_metadata={
+                  "iris_session_summary": True,
+                  "summarized_up_to_event_id": read_field(
+                      summary, "summarized_up_to_event_id"
+                  ),
+              },
+          )
+      )
 
     for redis_event in response_events:
       text = self._event_text(redis_event).strip()
@@ -562,8 +621,16 @@ class RedisSessionMemoryService(BaseSessionService):
               id=metadata.get("adk_event_id")
               or read_field(redis_event, "event_id"),
               author=metadata.get("adk_author") or author,
+              actions=EventActions(
+                  state_delta=state_delta
+                  if isinstance(state_delta, dict)
+                  else {}
+              ),
               content=content,
               timestamp=timestamp,
+              custom_metadata={
+                  "iris_namespace_id": read_field(response, "namespace_id")
+              },
           )
       )
 
@@ -651,7 +718,7 @@ class RedisSessionMemoryService(BaseSessionService):
     except Exception as e:
       if not is_not_found_error(e):
         logger.error("Failed to get session %s: %s", session_id, e)
-        return None
+        raise
 
     session = self._response_to_session(
         response,
@@ -662,7 +729,11 @@ class RedisSessionMemoryService(BaseSessionService):
 
     if config:
       if config.num_recent_events is not None:
-        session.events = session.events[-config.num_recent_events :]
+        session.events = (
+            session.events[-config.num_recent_events :]
+            if config.num_recent_events > 0
+            else []
+        )
       if config.after_timestamp is not None:
         session.events = [
             event
@@ -708,8 +779,10 @@ class RedisSessionMemoryService(BaseSessionService):
               stored = await agent_memory.get_session_memory_async(
                   session_id=storage_session_id
               )
-            except Exception:
-              continue
+            except Exception as exc:
+              if is_not_found_error(exc):
+                continue
+              raise
             scope = self._session_scope_from_response(stored)
             if scope is None:
               continue
@@ -743,7 +816,7 @@ class RedisSessionMemoryService(BaseSessionService):
       raise
     except Exception as e:
       logger.error("Failed to list sessions: %s", e)
-      return ListSessionsResponse(sessions=[])
+      raise
 
   @override
   async def delete_session(
@@ -778,10 +851,39 @@ class RedisSessionMemoryService(BaseSessionService):
     except Exception as e:
       if not is_not_found_error(e):
         logger.error("Failed to delete session %s: %s", session_id, e)
+        raise
 
   @override
   async def append_event(self, session: Session, event: Event) -> Event:
     """Append an event to the ADK session and configured backend."""
+    if self._config.backend == REDIS_AGENT_MEMORY_BACKEND:
+      if event.partial:
+        return event
+      # Apply ADK's state rules to a copy, and publish local changes only
+      # after persistence succeeds. A failed write remains safely retryable.
+      candidate = session.model_copy(
+          update={"events": [], "state": dict(session.state)}
+      )
+      appended_event = await super().append_event(
+          session=candidate, event=event.model_copy(deep=True)
+      )
+      if not await self._append_event_to_redis(session, appended_event):
+        return appended_event
+      # Commit against the current session, not the pre-I/O snapshot: other
+      # appends may have completed while this request was in flight.
+      for existing in session.events:
+        if (
+            existing.id == appended_event.id
+            and existing.custom_metadata == appended_event.custom_metadata
+        ):
+          return existing
+      committed_event = await super().append_event(
+          session=session, event=event.model_copy(deep=True)
+      )
+      committed_event.custom_metadata = appended_event.custom_metadata
+      session.last_update_time = committed_event.timestamp
+      return committed_event
+
     appended_event = await super().append_event(session=session, event=event)
     if appended_event.partial:
       return appended_event

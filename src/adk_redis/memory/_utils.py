@@ -176,3 +176,25 @@ def is_conflict_error(exc: Exception) -> bool:
       getattr(exc, "status_code", None) == 409
       or exc.__class__.__name__ == "ConflictErrorResponseContent"
   )
+
+
+def memory_attributes(value: object) -> dict[str, Any] | None:
+  """Validate structured memory attributes without coercing their values."""
+  if value is None:
+    return None
+  if isinstance(value, str):
+    value = json.loads(value)
+  if not isinstance(value, dict) or any(
+      not isinstance(key, str) for key in value
+  ):
+    raise ValueError("attributes must be a JSON object")
+  json.dumps(value, allow_nan=False)
+  return dict(value)
+
+
+def memory_request_key(operation: str, payload: object) -> str:
+  """Build a stable idempotency key for a JSON memory request."""
+  encoded = json.dumps(
+      payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+  )
+  return managed_memory_id(operation, encoded)

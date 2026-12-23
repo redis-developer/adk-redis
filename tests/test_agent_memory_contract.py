@@ -22,6 +22,7 @@ validation by the real Redis Agent Memory models.
 """
 
 import inspect
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -29,6 +30,7 @@ from google.adk.events.event import Event
 from google.adk.memory.memory_entry import MemoryEntry
 from google.adk.sessions.session import Session
 from google.genai import types
+import httpx
 import pytest
 
 from adk_redis.memory import RedisLongTermMemoryService
@@ -44,6 +46,7 @@ from tests.agent_memory_fakes import namespace_id_for
 
 iris_memory = pytest.importorskip("redis_iris.agent_memory")
 models = iris_memory.models
+_sdk = pytest.importorskip("redis_agent_memory")
 
 
 def _assert_survives(model, payload):
@@ -238,3 +241,75 @@ def test_iris_connection_uses_one_endpoint_and_credential_set(monkeypatch):
         settings.api_key,
         settings.timeout,
     ) == ("http://localhost:8000", "explicit-store", "explicit-key", 0.125)
+
+
+@pytest.mark.asyncio
+async def test_hook_required_keys_and_structured_fields_reach_http(monkeypatch):
+  namespace_id = "ns_" + "a" * 32
+  requests = []
+
+  def handle(request):
+    body = json.loads(request.content)
+    requests.append(body)
+    # Simulate a store with input hooks: missing replay keys reject the write.
+    if not body.get("idempotencyKey"):
+      return httpx.Response(400, json={"message": "idempotencyKey required"})
+    if request.url.path.endswith("/events"):
+      return httpx.Response(
+          201,
+          json={
+              "event": {
+                  **body,
+                  "sessionId": "stored-session",
+                  "eventId": "event-1",
+                  "systemTimestamp": body["createdAt"],
+              }
+          },
+      )
+    return httpx.Response(201, json={"created": ["memory-1"], "errors": []})
+
+  monkeypatch.setattr(
+      iris_memory,
+      "connect",
+      lambda settings: _sdk.AgentMemory(
+          server_url="https://memory.example",
+          api_key="test",
+          store_id="test",
+          async_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+          retry_config=None,
+      ),
+  )
+  memory = RedisLongTermMemoryService(
+      RedisLongTermMemoryServiceConfig(default_namespace=namespace_id)
+  )
+  await memory.add_memory(
+      app_name="app",
+      user_id="alice",
+      memories=[
+          MemoryEntry(
+              id="memory-1",
+              content=types.Content(
+                  parts=[types.Part(text="Vegetarian meals")]
+              ),
+              custom_metadata={
+                  "memory_type": "trip_preference",
+                  "attributes": {"diet": ["vegetarian"]},
+              },
+          )
+      ],
+  )
+  assert requests[0]["memories"][0]["memoryType"] == "trip_preference"
+  assert requests[0]["memories"][0]["attributes"] == {"diet": ["vegetarian"]}
+  sessions = RedisSessionMemoryService(
+      RedisSessionMemoryServiceConfig(default_namespace=namespace_id)
+  )
+  session = Session(id="chat", app_name="app", user_id="alice")
+  event = Event(
+      author="user",
+      content=types.Content(role="user", parts=[types.Part(text="Hello")]),
+  )
+  await sessions.append_event(session, event)
+  await sessions.append_event(session, event)
+  assert len(requests) == 2
+  assert requests[1]["idempotencyKey"]
+  assert len(session.events) == 1

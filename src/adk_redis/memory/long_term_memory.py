@@ -40,6 +40,7 @@ from adk_redis.memory._backends import MemoryBackendName
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
 from adk_redis.memory._backends import REDIS_AGENT_MEMORY_BACKEND
 from adk_redis.memory._backends import warn_if_deprecated_backend
+from adk_redis.memory._errors import MemoryWriteError
 from adk_redis.memory._hybrid import search_hybrid_memories
 from adk_redis.memory._hybrid import validate_hybrid_config
 from adk_redis.memory._iris import connect_managed_memory
@@ -49,6 +50,8 @@ from adk_redis.memory._namespaces import resolve_namespace_id
 from adk_redis.memory._utils import extract_text_from_content
 from adk_redis.memory._utils import extract_text_from_event
 from adk_redis.memory._utils import managed_memory_id
+from adk_redis.memory._utils import memory_attributes
+from adk_redis.memory._utils import memory_request_key
 from adk_redis.memory._utils import read_field
 from adk_redis.memory._utils import sanitize_managed_identifier
 from adk_redis.memory._utils import stable_memory_id
@@ -74,7 +77,7 @@ else:
   _WorkingMemory = _agent_memory_models_module.WorkingMemory
 
 
-MemoryTypeName = Literal["semantic", "episodic", "message"]
+MemoryTypeName = str
 
 
 @dataclass
@@ -141,7 +144,7 @@ class RedisLongTermMemoryServiceConfig(BaseModel):
   similarity_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
   distance_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
   store_events_as_messages: bool = True
-  default_memory_type: MemoryTypeName = "semantic"
+  default_memory_type: MemoryTypeName = Field(default="semantic", min_length=1)
   default_topics: list[str] = Field(default_factory=list)
   source: str = "adk-redis"
   recency_boost: bool = True
@@ -327,7 +330,16 @@ class RedisLongTermMemoryService(BaseMemoryService):
       default: MemoryTypeName | None = None,
   ) -> MemoryTypeName:
     """Normalize memory type aliases."""
-    raw = str(value or default or self._config.default_memory_type).lower()
+    raw = (
+        value
+        if value is not None
+        else default or self._config.default_memory_type
+    )
+    if not isinstance(raw, str) or not raw.strip():
+      raise ValueError("memory_type must be a nonempty string")
+    if self._config.backend == REDIS_AGENT_MEMORY_BACKEND:
+      return raw.strip()
+    raw = raw.lower()
     memory_type_map = {
         "preference": "semantic",
         "fact": "semantic",
@@ -338,7 +350,7 @@ class RedisLongTermMemoryService(BaseMemoryService):
     memory_type = memory_type_map.get(raw, raw)
     if memory_type not in ("semantic", "episodic", "message"):
       return self._config.default_memory_type
-    return memory_type  # type: ignore[return-value]
+    return memory_type
 
   def _memory_type_from_metadata(
       self,
@@ -491,6 +503,8 @@ class RedisLongTermMemoryService(BaseMemoryService):
 
   def _event_record_text(self, event: Event) -> str:
     """Build long-term message memory text for an ADK event."""
+    if (event.custom_metadata or {}).get("iris_session_summary"):
+      return ""
     text = extract_text_from_event(event).strip()
     if not text:
       return ""
@@ -522,6 +536,9 @@ class RedisLongTermMemoryService(BaseMemoryService):
           _PendingRecord(
               payload={
                   "text": text,
+                  "attributes": memory_attributes(
+                      (custom_metadata or {}).get("attributes")
+                  ),
                   "ownerId": user_id,
                   "sessionId": session_id,
                   "topics": self._coerce_topics(
@@ -564,6 +581,9 @@ class RedisLongTermMemoryService(BaseMemoryService):
               payload={
                   "memoryId": memory.id,
                   "text": text,
+                  "attributes": memory_attributes(
+                      merged_metadata.get("attributes")
+                  ),
                   "ownerId": user_id,
                   "sessionId": str(session_id) if session_id else None,
                   "topics": self._coerce_topics(
@@ -601,12 +621,17 @@ class RedisLongTermMemoryService(BaseMemoryService):
           record.payload["memoryId"] = managed_memory_id(
               self._config.source, namespace_id, *record.id_parts
           )
+      payload = [record.payload for record in records]
       response = await agent_memory.bulk_create_long_term_memories_async(
-          memories=[record.payload for record in records]
+          memories=payload,
+          idempotency_key=memory_request_key("memory-batch", payload),
       )
     errors = read_field(response, "errors")
     if errors:
-      logger.warning("Redis Agent Memory reported write errors: %s", errors)
+      raise MemoryWriteError(
+          created_ids=list(read_field(response, "created", []) or []),
+          errors=list(errors),
+      )
 
   @override
   async def add_session_to_memory(self, session: Session) -> None:
@@ -682,6 +707,8 @@ class RedisLongTermMemoryService(BaseMemoryService):
       raise
     except Exception as e:
       logger.error("Failed to add events to memory: %s", e)
+      if self._config.backend == REDIS_AGENT_MEMORY_BACKEND:
+        raise
 
   async def add_memory(
       self,
@@ -715,6 +742,8 @@ class RedisLongTermMemoryService(BaseMemoryService):
       raise
     except Exception as e:
       logger.error("Failed to add explicit memories: %s", e)
+      if self._config.backend == REDIS_AGENT_MEMORY_BACKEND:
+        raise
 
   def _coerce_memories(self, response: object) -> list[object]:
     """Coerce SDK search responses into a list of memory records."""
@@ -866,6 +895,11 @@ class RedisLongTermMemoryService(BaseMemoryService):
                     "topics": read_field(record, "topics", []) or [],
                     "memory_type": memory_type,
                     **(
+                        {"attributes": read_field(record, "attributes")}
+                        if read_field(record, "attributes") is not None
+                        else {}
+                    ),
+                    **(
                         {"hybrid_score": read_field(record, "hybrid_score")}
                         if self._config.hybrid
                         else {}
@@ -893,7 +927,7 @@ class RedisLongTermMemoryService(BaseMemoryService):
       raise
     except Exception as e:
       logger.error("Failed to search memories: %s", e)
-      if self._config.hybrid:
+      if self._config.backend == REDIS_AGENT_MEMORY_BACKEND:
         raise
       return SearchMemoryResponse(memories=[])
 

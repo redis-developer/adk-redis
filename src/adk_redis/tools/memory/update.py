@@ -22,6 +22,7 @@ from typing import Any
 from google.genai import types
 
 from adk_redis.memory._backends import OPENSOURCE_AGENT_MEMORY_BACKEND
+from adk_redis.memory._utils import memory_attributes
 from adk_redis.memory._utils import read_field
 from adk_redis.tools.memory._base import BaseMemoryTool
 from adk_redis.tools.memory._config import MemoryToolConfig
@@ -97,6 +98,10 @@ class UpdateMemoryTool(BaseMemoryTool):
                     description="New list of topics/tags for the memory",
                     items=types.Schema(type=types.Type.STRING),
                 ),
+                "attributes": types.Schema(
+                    type=types.Type.STRING,
+                    description="Replacement attributes as a JSON object encoded as a string; omitted fields are removed",
+                ),
                 "namespace": types.Schema(
                     type=types.Type.STRING,
                     description="Optional namespace override",
@@ -113,6 +118,9 @@ class UpdateMemoryTool(BaseMemoryTool):
         memory_id: The ID of the memory to update.
         content: New content for the memory.
         topics: New list of topics/tags.
+        attributes: Replacement JSON attributes. An empty object clears them.
+            Updating attributes preserves the other stored fields and requires
+            the fetched record revision for an atomic conditional replacement.
         namespace: Optional namespace override.
         user_id: Optional user ID for direct calls. The ADK tool_context
             invocation user takes precedence, then this argument, then the
@@ -133,17 +141,22 @@ class UpdateMemoryTool(BaseMemoryTool):
     if not memory_id:
       return {"status": "error", "message": "memory_id is required"}
 
-    if not content and not topics:
+    if not content and topics is None and "attributes" not in args:
       return {
           "status": "error",
-          "message": "At least one of content or topics must be provided",
+          "message": "At least one of content, topics, or attributes must be provided",
       }
 
     try:
+      attributes = memory_attributes(args.get("attributes"))
+      if "attributes" in args and attributes is None:
+        raise ValueError("attributes must be a JSON object; use {} to clear it")
       user_id = self._get_user_id(
           args.get("user_id"), tool_context=tool_context
       )
       if self._config.backend == OPENSOURCE_AGENT_MEMORY_BACKEND:
+        if attributes is not None:
+          raise ValueError("Structured attributes require managed Agent Memory")
         updates: dict[str, Any] = {}
         if content:
           updates["text"] = content
@@ -193,10 +206,31 @@ class UpdateMemoryTool(BaseMemoryTool):
         revision = read_field(memory, "revision")
         if revision:
           update_kwargs["expected_revision"] = revision
-        response = await agent_memory.update_long_term_memory_async(
-            memory_id=memory_id,
-            **update_kwargs,
-        )
+        if attributes is not None:
+          if not revision:
+            raise ValueError(
+                "A record revision is required to update attributes safely"
+            )
+          response = await agent_memory.upsert_long_term_memory_async(
+              memory_id=memory_id,
+              expected_revision=revision,
+              text=content
+              if content is not None
+              else read_field(memory, "text"),
+              owner_id=read_field(memory, "owner_id"),
+              namespace_id=namespace_id,
+              memory_type=read_field(memory, "memory_type"),
+              session_id=read_field(memory, "session_id"),
+              topics=topics
+              if topics is not None
+              else read_field(memory, "topics"),
+              attributes=attributes,
+          )
+        else:
+          response = await agent_memory.update_long_term_memory_async(
+              memory_id=memory_id,
+              **update_kwargs,
+          )
 
       updated_id = read_field(response, "memory_id")
       return {

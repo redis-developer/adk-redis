@@ -20,6 +20,7 @@ from contextlib import asynccontextmanager
 from importlib import import_module
 import logging
 from typing import Any, AsyncIterator
+import uuid
 
 from google.adk.tools.base_tool import BaseTool
 
@@ -29,6 +30,7 @@ from adk_redis.memory._backends import warn_if_deprecated_backend
 from adk_redis.memory._iris import connect_managed_memory
 from adk_redis.memory._namespaces import is_namespace_id
 from adk_redis.memory._namespaces import resolve_namespace_id
+from adk_redis.memory._utils import managed_memory_id
 from adk_redis.memory._utils import read_field
 from adk_redis.memory._utils import sanitize_managed_identifier
 from adk_redis.tools.memory._config import MemoryToolConfig
@@ -236,6 +238,44 @@ class BaseMemoryTool(BaseTool):
       return user_id
 
     return self._config.default_owner_id or self._config.default_user_id
+
+  def _create_request_key(
+      self,
+      *,
+      namespace_id: str,
+      user_id: str,
+      tool_context: Any,
+      supplied_key: object = None,
+  ) -> str:
+    """Scope a create replay key to the caller and the ADK tool invocation.
+
+    Model arguments cannot override a key when ADK supplies a tool context.
+    Direct callers can supply a stable key when retrying an identical request.
+    Separate direct calls without a key remain separate insert attempts.
+    """
+    if tool_context is not None:
+      call_id = getattr(tool_context, "function_call_id", None)
+      invocation_id = getattr(tool_context, "invocation_id", None)
+      identity = (
+          [invocation_id, call_id]
+          if isinstance(call_id, str) and call_id
+          else uuid.uuid4().hex
+      )
+    elif supplied_key is not None:
+      if (
+          not isinstance(supplied_key, str)
+          or not 1 <= len(supplied_key) <= 128
+          or any(ord(char) < 32 or ord(char) > 126 for char in supplied_key)
+      ):
+        raise ValueError(
+            "idempotency_key must contain 1-128 printable ASCII characters"
+        )
+      identity = supplied_key
+    else:
+      identity = uuid.uuid4().hex
+    return managed_memory_id(
+        "tool-create", self.name, namespace_id, user_id, identity
+    )
 
   def _require_memory_scope(
       self,

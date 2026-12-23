@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -183,11 +184,18 @@ class MemoryPromptTool(BaseMemoryTool):
               }
           )
 
-      memory_lines = [
-          f"- {read_field(memory, 'text')}"
-          for memory in read_field(results, "items", []) or []
-          if read_field(memory, "text")
-      ]
+      memory_lines = []
+      for memory in read_field(results, "items", []) or []:
+        text = read_field(memory, "text")
+        if not text:
+          continue
+        line = f"- {text}"
+        attributes = read_field(memory, "attributes")
+        if attributes is not None:
+          line += "\n  Attributes: " + json.dumps(
+              attributes, ensure_ascii=False, sort_keys=True
+          )
+        memory_lines.append(line)
       if memory_lines:
         memory_context = "\n".join(memory_lines)
         enriched_prompt = (
